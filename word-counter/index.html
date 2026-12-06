@@ -73,6 +73,33 @@
       </section>
     </main>
 
+    <!-- مشهد الانتصار عند تحقيق الهدف -->
+    <div class="victory" id="victory" aria-hidden="true">
+      <div class="v-rays"></div>
+      <div class="v-rings"><span></span><span></span><span></span></div>
+      <div class="v-card glass-strong" role="dialog" aria-modal="true" aria-labelledby="vTitle">
+        <svg class="v-star" viewBox="0 0 120 120" aria-hidden="true">
+          <defs>
+            <linearGradient id="starGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#6ee7b7" /><stop offset="50%" stop-color="#60a5fa" /><stop offset="100%" stop-color="#c084fc" />
+            </linearGradient>
+          </defs>
+          <circle class="v-orbit" cx="60" cy="60" r="54" />
+          <path class="v-star-path" d="M60 12 L73.5 44.5 L108 47 L81.5 69.5 L90 103 L60 85 L30 103 L38.5 69.5 L12 47 L46.5 44.5 Z" />
+        </svg>
+        <h2 class="v-title" id="vTitle"><span>حققت</span> <span>هدف</span> <span>اليوم!</span></h2>
+        <div class="v-count" id="vCount">0</div>
+        <div class="v-word" id="vWord"></div>
+        <div class="v-next">
+          <span>هدف الغد</span>
+          <b id="vNext">0</b>
+          <em id="vGrowth"></em>
+        </div>
+        <div class="v-streak" id="vStreak"></div>
+        <button class="primary v-btn" id="vClose">استمر في العدّ</button>
+      </div>
+    </div>
+
     <div class="toast glass" id="toast" role="status" aria-live="polite"></div>
 
     <!-- الإعدادات -->

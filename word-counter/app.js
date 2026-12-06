@@ -236,6 +236,7 @@ function milestones(before, now) {
   const hit = (id, cond, msg, big = false) => {
     if (cond && !today.celebrated.includes(id)) {
       today.celebrated.push(id);
+      if (id === '100') return victory();
       toast(msg);
       if (big) celebrate();
       else fx.burst(innerWidth / 2, innerHeight * 0.45, 40);
@@ -268,6 +269,57 @@ function celebrate() {
   document.body.classList.add('celebrate');
   setTimeout(() => document.body.classList.remove('celebrate'), 3500);
   if (settings.haptic) navigator.vibrate?.([30, 50, 30, 50, 80]);
+}
+
+// مشهد الانتصار: أشعة، حلقات، نجمة تُرسم، ألعاب نارية، وهدف الغد
+function victory() {
+  const v = $('victory');
+  const tomorrow = addDays(today.date, 1);
+  const next = computeGoal(days, tomorrow, settings.startGoal);
+  const byDate = new Map(days.map((d) => [d.date, d]));
+  const streak = successStreak(byDate, today.date);
+  $('vWord').textContent = settings.word;
+  $('vNext').textContent = fmt.format(next.goal);
+  $('vGrowth').textContent = `+${Math.round(next.growth * 100)}%`;
+  $('vStreak').textContent = streak > 1 ? `🔥 ${streak} أيام متتالية من النجاح` : '🌱 أول يوم نجاح — البداية دائماً أصعب';
+  el.toast.classList.remove('show');
+  v.classList.remove('open');
+  void v.offsetWidth; // إعادة تشغيل الحركات
+  v.classList.add('open');
+  v.setAttribute('aria-hidden', 'false');
+  document.body.classList.add('victory-open', 'celebrate');
+  setTimeout(() => countUp($('vCount'), today.count), 500);
+  fx.confetti();
+  fx.fireworks(6);
+  if (settings.haptic) navigator.vibrate?.([40, 60, 40, 60, 40, 120, 200]);
+  if (settings.sound) fanfare();
+  setTimeout(() => $('vClose').focus({ preventScroll: true }), 1900);
+}
+
+function closeVictory() {
+  const v = $('victory');
+  if (!v.classList.contains('open')) return;
+  v.classList.remove('open');
+  v.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('victory-open', 'celebrate');
+  fx.stopFireworks();
+}
+
+function fanfare() {
+  audio ||= new (window.AudioContext || window.webkitAudioContext)();
+  [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+    const t = audio.currentTime + i * 0.12;
+    const o = audio.createOscillator();
+    const g = audio.createGain();
+    o.type = 'triangle';
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.12, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + (i === 3 ? 1.2 : 0.3));
+    o.connect(g).connect(audio.destination);
+    o.start(t);
+    o.stop(t + 1.3);
+  });
 }
 
 // ------------------------------------------------------------ مؤثرات الضغط
@@ -312,15 +364,51 @@ const fx = (() => {
   const rnd = (a, b) => a + Math.random() * (b - a);
   const color = () => colors[(Math.random() * colors.length) | 0];
 
-  function loop() {
+  let launcher = null;
+  function explode(x, y) {
+    const hue = [color(), color()];
+    const n = 70;
+    const ring = Math.random() < 0.4; // بعض الانفجارات دائرية تماماً
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + rnd(-0.05, 0.05);
+      const v = ring ? 5.5 : rnd(1.5, 7);
+      parts.push({ x, y, px: x, py: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0.06, drag: 0.965,
+        s: rnd(1.4, 2.6), c: hue[i % 2], life: rnd(60, 95), rot: 0, vr: 0, kind: 'spark' });
+    }
+    parts.push({ x, y, vx: 0, vy: 0, g: 0, drag: 1, s: 60, c: '#ffffff', life: 8, rot: 0, vr: 0, kind: 'flash' });
+  }
+
+  // الحركة مرتبطة بالزمن لا بعدد الإطارات، فتبدو متطابقة على الأجهزة البطيئة والسريعة
+  let last = 0;
+  function loop(now) {
+    const dt = last ? Math.min(3, (now - last) / 16.67) : 1;
+    last = now;
     ctx.clearRect(0, 0, innerWidth, innerHeight);
     parts = parts.filter((p) => p.life > 0);
-    for (const p of parts) {
-      p.vx *= p.drag; p.vy = p.vy * p.drag + p.g;
-      p.x += p.vx; p.y += p.vy; p.rot += p.vr; p.life -= 1;
+    for (const p of [...parts]) {
+      p.px = p.x; p.py = p.y;
+      const drag = Math.pow(p.drag, dt);
+      p.vx *= drag; p.vy = p.vy * drag + p.g * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; p.life -= dt;
+      if (p.kind === 'rocket' && p.vy >= -1.2) { p.life = 0; explode(p.x, p.y); continue; }
       ctx.globalAlpha = Math.min(1, p.life / 30);
       ctx.fillStyle = p.c;
-      if (p.kind === 'rect') {
+      if (p.kind === 'spark' || p.kind === 'rocket') {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = p.c; ctx.lineWidth = p.s; ctx.lineCap = 'round';
+        const tail = p.kind === 'rocket' ? 0.7 : 2;
+        ctx.beginPath(); ctx.moveTo(p.px - p.vx * tail, p.py - p.vy * tail); ctx.lineTo(p.x, p.y); ctx.stroke();
+        if (p.kind === 'rocket') { ctx.shadowBlur = 14; ctx.shadowColor = p.c; ctx.beginPath(); ctx.arc(p.x, p.y, 2.4, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
+        if (p.kind === 'spark' && Math.random() < 0.08) { // وميض
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.s * 1.6, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      } else if (p.kind === 'flash') {
+        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.s);
+        g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.globalAlpha = p.life / 8; ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, Math.PI * 2); ctx.fill();
+      } else if (p.kind === 'rect') {
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
         ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore();
       } else {
@@ -330,8 +418,8 @@ const fx = (() => {
       }
     }
     ctx.globalAlpha = 1;
-    if (parts.length) requestAnimationFrame(loop);
-    else running = false;
+    if (parts.length || launcher) requestAnimationFrame(loop);
+    else { running = false; last = 0; }
   }
   const start = () => { if (!running) { running = true; requestAnimationFrame(loop); } };
 
@@ -349,6 +437,28 @@ const fx = (() => {
         parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0.08, drag: 0.96, s: rnd(2, 4), c: color(), life: rnd(50, 80), rot: 0, vr: 0, kind: 'dot' });
       }
       start();
+    },
+    fireworks(seconds) {
+      clearInterval(launcher);
+      const end = Date.now() + seconds * 1000;
+      const launch = () => {
+        const x = rnd(innerWidth * 0.15, innerWidth * 0.85);
+        // ينفجر في الثلث العلوي من الشاشة، فوق البطاقة
+        const rise = innerHeight * rnd(0.72, 0.95);
+        parts.push({ x, y: innerHeight + 10, vx: rnd(-1, 1), vy: -Math.sqrt(2 * 0.18 * rise) * 1.16,
+          g: 0.18, drag: 0.995, s: 1.6, c: '#fde68a', life: 220, rot: 0, vr: 0, kind: 'rocket' });
+      };
+      launch(); launch();
+      launcher = setInterval(() => {
+        if (Date.now() > end) { clearInterval(launcher); launcher = null; return; }
+        launch();
+        if (Math.random() < 0.5) launch();
+      }, 420);
+      start();
+    },
+    stopFireworks() {
+      clearInterval(launcher);
+      launcher = null;
     },
     confetti() {
       for (let i = 0; i < 180; i++) {
@@ -378,6 +488,10 @@ el.tap.addEventListener('contextmenu', (e) => e.preventDefault());
 
 addEventListener('keydown', (e) => {
   if (el.sheet.classList.contains('open')) return;
+  if ($('victory').classList.contains('open')) {
+    if (e.code === 'Escape') closeVictory();
+    return;
+  }
   if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
     e.preventDefault();
     const r = el.tap.getBoundingClientRect();
@@ -388,6 +502,8 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', release);
 el.undo.addEventListener('click', undo);
+$('vClose').addEventListener('click', closeVictory);
+$('victory').addEventListener('click', (e) => { if (e.target.id === 'victory') closeVictory(); });
 
 // الإعدادات
 function openSheet() {
