@@ -1,48 +1,110 @@
-// قاعدة بيانات محلية (IndexedDB) — كل يوم سجل واحد: { date, count, goal }
-const DB_NAME = 'word-counter';
-const DB_VERSION = 1;
-const DAYS = 'days';
-const SETTINGS = 'settings';
+// واجهة قاعدة البيانات: كل شيء يُحفظ في ملف SQLite على الخادم المحلي (server.js).
+// إن لم يكن الخادم متاحاً لحظةً ما، تُحفظ التغييرات مؤقتاً في المتصفح وتُرسل فور عودته،
+// فلا تضيع أي ضغطة.
 
-let dbPromise;
+const PENDING = 'word-counter:pending'; // { days: {date: day}, settings: {...} }
 
-function open() {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(DAYS)) db.createObjectStore(DAYS, { keyPath: 'date' });
-      if (!db.objectStoreNames.contains(SETTINGS)) db.createObjectStore(SETTINGS);
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  return dbPromise;
+function readPending() {
+  try { return JSON.parse(localStorage.getItem(PENDING)) || { days: {}, settings: {} }; }
+  catch { return { days: {}, settings: {} }; }
+}
+function writePending(p) {
+  if (!Object.keys(p.days).length && !Object.keys(p.settings).length) localStorage.removeItem(PENDING);
+  else localStorage.setItem(PENDING, JSON.stringify(p));
 }
 
-async function tx(store, mode, fn) {
-  const db = await open();
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(store, mode);
-    const s = t.objectStore(store);
-    const result = fn(s);
-    t.oncomplete = () => resolve(result && 'result' in result ? result.result : result);
-    t.onerror = () => reject(t.error);
+async function call(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    keepalive: method !== 'GET',
   });
+  if (!res.ok) throw new Error(`${res.status}`);
+  return res.json();
+}
+
+/** يرسل التغييرات المعلّقة واحدة تلو الأخرى. يُرجع true إن لم يبقَ شيء معلّق.
+ *  لا يُحذف عنصر من قائمة الانتظار إلا إذا لم يتغيّر أثناء إرساله. */
+let chain = Promise.resolve(true);
+function syncPending() {
+  chain = chain.then(async () => {
+    try {
+      const { settings } = readPending();
+      if (Object.keys(settings).length) {
+        await call('PUT', '/api/settings', settings);
+        const p = readPending();
+        if (JSON.stringify(p.settings) === JSON.stringify(settings)) { p.settings = {}; writePending(p); }
+      }
+      for (const day of Object.values(readPending().days)) {
+        await call('PUT', '/api/day', day);
+        const p = readPending();
+        if (JSON.stringify(p.days[day.date]) === JSON.stringify(day)) { delete p.days[day.date]; writePending(p); }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  return chain;
 }
 
 export const db = {
-  getDay: (date) => tx(DAYS, 'readonly', (s) => s.get(date)),
-  putDay: (day) => tx(DAYS, 'readwrite', (s) => s.put(day)),
-  allDays: () => tx(DAYS, 'readonly', (s) => s.getAll()),
-  getSetting: (key) => tx(SETTINGS, 'readonly', (s) => s.get(key)),
-  setSetting: (key, value) => tx(SETTINGS, 'readwrite', (s) => s.put(value, key)),
-  clearAll: async () => {
-    await tx(DAYS, 'readwrite', (s) => s.clear());
-    await tx(SETTINGS, 'readwrite', (s) => s.clear());
+  online: true,
+  onStatus: () => {},
+
+  /** يحمّل كل الأيام والإعدادات من SQLite (مع دمج ما لم يُرسل بعد) */
+  async load() {
+    await syncPending();
+    const p = readPending();
+    try {
+      const state = await call('GET', '/api/state');
+      this.setOnline(true);
+      for (const day of Object.values(p.days)) {
+        const i = state.days.findIndex((d) => d.date === day.date);
+        if (i >= 0) state.days[i] = day; else state.days.push(day);
+      }
+      Object.assign(state.settings, p.settings);
+      return state;
+    } catch {
+      this.setOnline(false);
+      return { days: Object.values(p.days), settings: p.settings };
+    }
+  },
+
+  putDay(day) {
+    const p = readPending();
+    p.days[day.date] = day;
+    writePending(p);
+    return this.sync();
+  },
+
+  saveSettings(settings) {
+    const p = readPending();
+    Object.assign(p.settings, settings);
+    writePending(p);
+    return this.sync();
+  },
+
+  async clearAll() {
+    localStorage.removeItem(PENDING);
+    await call('DELETE', '/api/all');
+  },
+
+  async sync() {
+    const ok = await syncPending();
+    this.setOnline(ok);
+    return ok;
+  },
+
+  setOnline(v) {
+    if (v !== this.online) { this.online = v; this.onStatus(v); }
   },
 };
+
+// إعادة المحاولة تلقائياً
+setInterval(() => { if (!db.online) db.sync(); }, 5000);
+addEventListener('online', () => db.sync());
 
 // تاريخ محلي بصيغة YYYY-MM-DD (وليس UTC حتى لا يتغير اليوم في منتصف الليل الخطأ)
 export function dateKey(d = new Date()) {

@@ -5,14 +5,25 @@
 ![screenshot](screenshot.png)
 
 ## التشغيل
+يتطلب Node.js الإصدار 22.5 أو أحدث (لا حاجة لتثبيت أي مكتبة):
 ```bash
 cd word-counter
-python3 -m http.server 8000   # أو: npx serve
+npm start
 ```
-ثم افتح `http://localhost:8000`. على الهاتف: «إضافة إلى الشاشة الرئيسية» ليعمل كتطبيق، وهو يعمل بدون إنترنت.
+ثم افتح `http://localhost:8000`. على الهاتف (على نفس شبكة الواي فاي) افتح `http://<IP-الكمبيوتر>:8000`.
 
-## قاعدة البيانات
-IndexedDB محلية على الجهاز (`db.js`): سجل لكل يوم `{ date, count, goal }` + الإعدادات. يبدأ عدّاد جديد تلقائياً عند منتصف الليل.
+## قاعدة البيانات: SQLite
+كل البيانات محفوظة في ملف دائم **`data/counter.db`** عبر SQLite المدمج في Node:
+
+```sql
+days(date TEXT PRIMARY KEY, count INTEGER, goal INTEGER, reason TEXT, celebrated TEXT, updated_at TEXT)
+settings(key TEXT PRIMARY KEY, value TEXT)
+```
+
+- انسخ هذا الملف لتأخذ نسخة احتياطية، أو انقله إلى جهاز آخر.
+- يمكنك فتحه بأي أداة SQLite (مثل DB Browser for SQLite).
+- إن توقف الخادم لحظةً، تُحفظ الضغطات مؤقتاً في المتصفح وتُرسل إلى SQLite تلقائياً فور عودته.
+- لتغيير مكان الملف: `DB_FILE=/path/to/file.db npm start`، وللمنفذ: `PORT=3000 npm start`.
 
 ## خوارزمية التحفيز (`goal.js`)
 | أداء الأمس | هدف اليوم |

@@ -23,11 +23,11 @@ let saveTimer = null;
 
 // ------------------------------------------------------------ التحميل
 async function load() {
+  const state = await db.load();
   for (const k of Object.keys(settings)) {
-    const v = await db.getSetting(k);
-    if (v !== undefined) settings[k] = v;
+    if (state.settings[k] !== undefined) settings[k] = state.settings[k];
   }
-  days = await db.allDays();
+  days = state.days;
   const key = dateKey();
   today = days.find((d) => d.date === key);
   if (!today) {
@@ -390,7 +390,7 @@ $('saveSettings').addEventListener('click', async () => {
   settings.startGoal = Math.max(10, parseInt(el.startInput.value, 10) || DEFAULT_START_GOAL);
   settings.haptic = el.hapticInput.checked;
   settings.sound = el.soundInput.checked;
-  for (const [k, v] of Object.entries(settings)) await db.setSetting(k, v);
+  db.saveSettings({ ...settings });
   // في أول يوم (بلا تاريخ سابق) يُطبَّق هدف البداية الجديد فوراً
   if (!days.some((d) => d.date < today.date && d.count > 0)) {
     today.goal = computeGoal(days, today.date, settings.startGoal).goal;
@@ -404,10 +404,15 @@ $('saveSettings').addEventListener('click', async () => {
 $('resetAll').addEventListener('click', async () => {
   if (!confirm('هل تريد مسح كل الأيام والإعدادات؟ لا يمكن التراجع.')) return;
   clearTimeout(saveTimer);
-  await db.clearAll();
-  location.reload();
+  try {
+    await db.clearAll();
+    location.reload();
+  } catch {
+    toast('تعذّر الاتصال بالخادم — لم يُمسح شيء');
+  }
 });
 
+db.onStatus = (ok) => toast(ok ? 'تم الحفظ في قاعدة البيانات ✓' : 'الخادم غير متاح — الحفظ مؤقت وسيُرسل لاحقاً');
 load();
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
