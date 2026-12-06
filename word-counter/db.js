@@ -68,6 +68,20 @@ function artifactBackend() {
       const cur = await withTimeout(ref.get());
       await withTimeout(ref.set({ values: { ...(cur.exists ? cur.data().values : {}), ...values } }));
     },
+    // استعادة دفعة واحدة: مستند واحد لكل سنة بدل طلبين لكل يوم
+    async importAll(daysIn, settingsIn) {
+      const col = await withTimeout(init());
+      const years = {};
+      for (const d of daysIn) (years[d.date.slice(0, 4)] ||= {})[d.date] = { ...d, savedAt: new Date().toISOString() };
+      for (const [y, entries] of Object.entries(years)) {
+        const ref = col.doc(`year-${y}`);
+        const cur = await withTimeout(ref.get());
+        const existing = cur.exists ? { ...(cur.data().days || {}) } : {};
+        for (const [k, d] of Object.entries(entries)) if (!existing[k] || d.count >= existing[k].count) existing[k] = d;
+        await withTimeout(ref.set({ days: existing }), 20000);
+      }
+      if (Object.keys(settingsIn).length) await this.putSettings(settingsIn);
+    },
     async clearAll() {
       const col = await withTimeout(init());
       const snap = await withTimeout(col.get());
@@ -94,6 +108,7 @@ function serverBackend() {
     putDay: (day) => call('PUT', '/api/day', day),
     putSettings: (s) => call('PUT', '/api/settings', s),
     clearAll: () => call('DELETE', '/api/all'),
+    importAll: (days, settings) => call('POST', '/api/import', { days, settings }),
   };
 }
 
@@ -160,6 +175,16 @@ export const db = {
     Object.assign(p.settings, settings);
     writePending(p);
     return this.sync();
+  },
+
+  /** استعادة نسخة احتياطية (الأيام مدموجة مسبقاً). تُزال من قائمة الانتظار أي نسخ أقدم للأيام نفسها. */
+  async importAll(daysIn, settingsIn = {}) {
+    await chain;
+    await backend.importAll(daysIn, settingsIn);
+    const p = readPending();
+    for (const d of daysIn) if (p.days[d.date] && p.days[d.date].count <= d.count) delete p.days[d.date];
+    for (const k of Object.keys(settingsIn)) delete p.settings[k];
+    writePending(p);
   },
 
   async clearAll() {

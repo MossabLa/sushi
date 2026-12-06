@@ -156,6 +156,22 @@ function renderStats() {
   }
   const max = Math.max(1, ...week.map((d) => Math.max(d.count, d.goal || 0)));
   el.weekTotal.textContent = `المجموع ${fmt.format(week.reduce((s, d) => s + d.count, 0))}`;
+  // الأعمدة تُبنى مرة واحدة بحركة دخول، ثم تُحدَّث أطوالها في مكانها فقط
+  const sig = week.map((d) => d.key).join();
+  if (el.bars.dataset.sig === sig) {
+    [...el.bars.children].forEach((bar, i) => {
+      const d = week[i];
+      bar.querySelector('.fill').style.height = `${(d.count / max) * 100}%`;
+      const mark = bar.querySelector('.mark');
+      if (mark && d.goal) mark.style.bottom = `${(d.goal / max) * 100}%`;
+      bar.classList.toggle('hit', Boolean(d.goal && d.count >= d.goal));
+      bar.title = `${fmt.format(d.count)} / ${fmt.format(d.goal || 0)}`;
+    });
+    return;
+  }
+  el.bars.dataset.sig = sig;
+  el.bars.classList.add('intro');
+  setTimeout(() => el.bars.classList.remove('intro'), 2200);
   el.bars.innerHTML = week
     .map((d, i) => {
       const [yy, mm, dd] = d.key.split('-').map(Number);
@@ -166,7 +182,7 @@ function renderStats() {
       return `<div class="${cls}" title="${fmt.format(d.count)} / ${fmt.format(d.goal || 0)}">
         <div class="col">
           <div class="fill" style="height:${h}%;animation-delay:${0.5 + i * 0.06}s"></div>
-          ${g ? `<div class="mark" style="bottom:${g}%"></div>` : ''}
+          <div class="mark" style="bottom:${g ?? 0}%;${g ? '' : 'display:none'}"></div>
         </div>
         <span class="d">${label}</span></div>`;
     })
@@ -207,12 +223,46 @@ function undo() {
   renderCounter();
   renderStatsSoon();
   scheduleSave();
-  if (settings.haptic) navigator.vibrate?.(20);
+  haptic(20);
 }
 
 function feedback() {
-  if (settings.haptic) navigator.vibrate?.(8);
+  haptic(10);
   if (settings.sound) tick();
+}
+
+// ------------------------------------------------------------ الاهتزاز
+// 1) navigator.vibrate حيث يعمل (أندرويد خارج الإطارات المقيّدة).
+// 2) iPhone لا يدعم vibrate إطلاقاً، وداخل Claude قد يمنعه المتصفح: البديل هو مفتاح
+//    <input switch> الأصلي في Safari (iOS 17.4+، والاهتزاز مع iOS 18+): الضغط عليه
+//    برمجياً أثناء لمسة المستخدم يُطلق اهتزاز النظام الخفيف.
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let hapticLabel = null;
+let hapticMode = 'unknown'; // vibrate | switch
+function haptic(pattern) {
+  if (!settings.haptic) return;
+  let ok = false;
+  try { ok = typeof navigator.vibrate === 'function' && navigator.vibrate(pattern) === true; } catch { ok = false; }
+  if (ok) { hapticMode = 'vibrate'; return; }
+  hapticMode = 'switch';
+  if (!hapticLabel) {
+    hapticLabel = document.createElement('label');
+    hapticLabel.setAttribute('aria-hidden', 'true');
+    hapticLabel.className = 'haptic-switch';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('switch', '');
+    input.tabIndex = -1;
+    hapticLabel.appendChild(input);
+    document.body.appendChild(hapticLabel);
+  }
+  hapticLabel.click();
+}
+function hapticNote() {
+  if (hapticMode === 'vibrate') return '';
+  if (isIOS) return 'على iPhone يعمل الاهتزاز مع iOS 18 أو أحدث.';
+  if (hapticMode === 'switch') return 'هذا المتصفح لا يسمح بالاهتزاز داخل Claude. جرّب فتح التطبيق في Chrome على الهاتف.';
+  return '';
 }
 
 let audio;
@@ -268,7 +318,7 @@ function celebrate() {
   fx.confetti();
   document.body.classList.add('celebrate');
   setTimeout(() => document.body.classList.remove('celebrate'), 3500);
-  if (settings.haptic) navigator.vibrate?.([30, 50, 30, 50, 80]);
+  haptic([30, 50, 30, 50, 80]);
 }
 
 // مشهد الانتصار: أشعة، حلقات، نجمة تُرسم، ألعاب نارية، وهدف الغد
@@ -291,7 +341,7 @@ function victory() {
   setTimeout(() => countUp($('vCount'), today.count), 500);
   fx.confetti();
   fx.fireworks(6);
-  if (settings.haptic) navigator.vibrate?.([40, 60, 40, 60, 40, 120, 200]);
+  haptic([40, 60, 40, 60, 40, 120, 200]);
   if (settings.sound) fanfare();
   setTimeout(() => $('vClose').focus({ preventScroll: true }), 1900);
 }
@@ -488,6 +538,8 @@ el.tap.addEventListener('contextmenu', (e) => e.preventDefault());
 
 addEventListener('keydown', (e) => {
   if (el.sheet.classList.contains('open')) return;
+  const t = e.target;
+  if (t !== el.tap && t.closest?.('button, input, textarea, select, a, label')) return; // زر آخر يتصرّف كعادته
   if ($('victory').classList.contains('open')) {
     if (e.code === 'Escape') closeVictory();
     return;
@@ -512,6 +564,8 @@ function openSheet() {
   el.hapticInput.checked = settings.haptic;
   el.soundInput.checked = settings.sound;
   pickedTheme = settings.theme;
+  $('hapticNote').textContent = hapticNote();
+  resetRestore();
   el.sheet.classList.add('open');
   el.backdrop.classList.add('open');
   el.sheet.setAttribute('aria-hidden', 'false');
@@ -531,6 +585,7 @@ function closeSheet() {
   el.sheet.setAttribute('aria-hidden', 'true');
 }
 $('openSettings').addEventListener('click', openSheet);
+$('closeSettings').addEventListener('click', () => closeSheet());
 el.backdrop.addEventListener('click', closeSheet);
 addEventListener('keydown', (e) => e.key === 'Escape' && closeSheet());
 
@@ -549,6 +604,155 @@ $('saveSettings').addEventListener('click', async () => {
   closeSheet();
   render();
   toast('تم الحفظ ✓');
+});
+
+// ------------------------------------------------------------ النسخ الاحتياطي والاستعادة
+function buildBackup() {
+  flush();
+  return {
+    app: 'word-counter',
+    format: 1,
+    exportedAt: new Date().toISOString(),
+    settings: { ...settings },
+    days: [...days].sort((a, b) => a.date.localeCompare(b.date))
+      .map(({ date, count, goal, reason, celebrated }) => ({ date, count, goal, reason, celebrated })),
+  };
+}
+const backupName = () => `word-counter-backup-${dateKey()}.json`;
+function backupStatus(msg, kind = '') {
+  const s = $('backupStatus');
+  s.textContent = msg;
+  s.dataset.kind = kind;
+}
+
+$('backupFile').addEventListener('click', async () => {
+  const text = JSON.stringify(buildBackup(), null, 1);
+  try {
+    const dl = typeof window.claude?.use === 'function' ? await window.claude.use('downloads') : null;
+    if (dl) {
+      await dl.save({ filename: backupName(), data: text });
+    } else if (db.backend === 'sqlite') {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      a.download = backupName();
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } else {
+      throw { code: 'unavailable' };
+    }
+    backupStatus(`تم حفظ النسخة (${days.length} يوم). احتفظ بها خارج Claude.`, 'ok');
+  } catch (e) {
+    if (e?.code === 'declined') backupStatus('أُلغي الحفظ.');
+    else backupStatus('تعذّر حفظ الملف هنا — استعمل «نسخ النص» والصقه في ملاحظاتك.', 'err');
+  }
+});
+
+$('backupCopy').addEventListener('click', async () => {
+  const text = JSON.stringify(buildBackup());
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;opacity:0;top:0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand?.('copy');
+    ta.remove();
+    if (!ok) return backupStatus('تعذّر النسخ — المتصفح منع الحافظة.', 'err');
+  }
+  backupStatus(`نُسخت النسخة الاحتياطية (${days.length} يوم). الصقها في ملاحظاتك أو بريدك.`, 'ok');
+});
+
+// --- الاستعادة: نقرأ النص، نتحقق منه، نعرض ملخصاً، ثم ندمج (العدد الأكبر لكل يوم يبقى)
+let parsedBackup = null;
+const isDay = (d) => d && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && Number.isFinite(Number(d.count)) && Number(d.count) >= 0;
+function parseBackup(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { return { error: 'هذا النص ليس نسخة احتياطية صالحة (JSON غير صحيح).' }; }
+  if (!data || data.app !== 'word-counter' || !Array.isArray(data.days)) return { error: 'هذا الملف ليس نسخة احتياطية من عدّاد الكلمة.' };
+  const clean = data.days.filter(isDay).map((d) => ({
+    date: d.date,
+    count: Math.floor(Number(d.count)),
+    goal: Math.max(0, Math.floor(Number(d.goal) || 0)),
+    reason: typeof d.reason === 'string' ? d.reason.slice(0, 300) : '',
+    celebrated: Array.isArray(d.celebrated) ? d.celebrated.filter((x) => typeof x === 'string').slice(0, 20) : [],
+  }));
+  if (!clean.length) return { error: 'النسخة لا تحتوي على أي يوم.' };
+  const s = data.settings && typeof data.settings === 'object' ? data.settings : {};
+  const settingsIn = {};
+  if (typeof s.word === 'string' && s.word.trim()) settingsIn.word = s.word.trim().slice(0, 40);
+  if (Number.isFinite(Number(s.startGoal))) settingsIn.startGoal = Math.max(10, Math.floor(Number(s.startGoal)));
+  if (typeof s.haptic === 'boolean') settingsIn.haptic = s.haptic;
+  if (typeof s.sound === 'boolean') settingsIn.sound = s.sound;
+  if (THEMES.includes(s.theme)) settingsIn.theme = s.theme;
+  return { days: clean, settings: settingsIn };
+}
+function showRestore(text) {
+  const sum = $('restoreSummary');
+  parsedBackup = null;
+  $('restoreDo').disabled = true;
+  if (!text.trim()) { sum.textContent = ''; sum.dataset.kind = ''; return; }
+  const r = parseBackup(text);
+  if (r.error) { sum.textContent = r.error; sum.dataset.kind = 'err'; return; }
+  parsedBackup = r;
+  const dates = r.days.map((d) => d.date).sort();
+  const total = r.days.reduce((a, d) => a + d.count, 0);
+  sum.textContent = `${r.days.length} يوم، من ${dates[0]} إلى ${dates.at(-1)} — المجموع ${fmt.format(total)}. الدمج يحتفظ بالعدد الأكبر لكل يوم، فلن يضيع شيء.`;
+  sum.dataset.kind = 'ok';
+  $('restoreDo').disabled = false;
+}
+function resetRestore() {
+  $('restorePanel').hidden = true;
+  $('restoreText').value = '';
+  $('restoreFile').value = '';
+  $('restoreFileName').textContent = 'اختر ملف النسخة';
+  showRestore('');
+  backupStatus('');
+}
+$('restoreOpen').addEventListener('click', () => {
+  $('restorePanel').hidden = !$('restorePanel').hidden;
+});
+$('restoreText').addEventListener('input', (e) => showRestore(e.target.value));
+$('restoreFile').addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  $('restoreFileName').textContent = f ? f.name : 'اختر ملف النسخة';
+  if (!f) return;
+  if (f.size > 20_000_000) return showRestore('{}');
+  const text = await f.text();
+  $('restoreText').value = text.length > 20000 ? '' : text;
+  showRestore(text);
+});
+$('restoreDo').addEventListener('click', async () => {
+  if (!parsedBackup) return;
+  const btn = $('restoreDo');
+  btn.disabled = true;
+  btn.textContent = 'جارٍ الاستعادة…';
+  try {
+    flush();
+    const byDate = new Map(days.map((d) => [d.date, d]));
+    const changed = [];
+    for (const d of parsedBackup.days) {
+      const cur = byDate.get(d.date);
+      if (!cur || d.count > cur.count) {
+        const merged = cur ? { ...cur, count: d.count, goal: cur.goal || d.goal } : d;
+        changed.push(merged);
+      }
+    }
+    await db.importAll(changed, parsedBackup.settings);
+    Object.assign(settings, parsedBackup.settings);
+    days = [];
+    today = null;
+    await load();
+    resetRestore();
+    backupStatus(`تمت الاستعادة: ${changed.length} يوم أُضيف أو حُدّث.`, 'ok');
+    toast('تمت استعادة البيانات ✓');
+  } catch {
+    backupStatus('تعذّرت الاستعادة — لم يتغيّر شيء. تحقّق من الاتصال وأعد المحاولة.', 'err');
+  } finally {
+    btn.textContent = 'استعادة البيانات';
+    btn.disabled = !parsedBackup;
+  }
 });
 
 // المسح يحتاج ضغطتين (نافذة confirm ممنوعة داخل Claude)

@@ -55,7 +55,7 @@ async function readJson(req) {
   let raw = '';
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 100_000) throw new Error('too large');
+    if (raw.length > 5_000_000) throw new Error('too large');
   }
   return JSON.parse(raw || '{}');
 }
@@ -82,6 +82,24 @@ async function api(req, res, path) {
     for (const [k, v] of Object.entries(s)) q.putSetting.run(k, JSON.stringify(v));
     db.exec('COMMIT');
     return send(res, 200, { ok: true });
+  }
+  // استعادة نسخة احتياطية: كل الأيام في معاملة واحدة (العميل دمجها مسبقاً)
+  if (req.method === 'POST' && path === '/api/import') {
+    const body = await readJson(req);
+    const days = Array.isArray(body.days) ? body.days.filter((d) => isDate(d?.date)) : [];
+    db.exec('BEGIN');
+    try {
+      for (const d of days) {
+        q.putDay.run(d.date, toInt(d.count), toInt(d.goal), String(d.reason ?? '').slice(0, 300),
+          JSON.stringify(Array.isArray(d.celebrated) ? d.celebrated.map(String).slice(0, 20) : []));
+      }
+      for (const [k, v] of Object.entries(body.settings || {})) q.putSetting.run(k, JSON.stringify(v));
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    return send(res, 200, { ok: true, days: days.length });
   }
   if (req.method === 'DELETE' && path === '/api/all') {
     db.exec('DELETE FROM days; DELETE FROM settings;');

@@ -106,7 +106,12 @@
     <div class="sheet-backdrop" id="backdrop"></div>
     <aside class="sheet glass-strong" id="sheet" aria-hidden="true">
       <div class="grabber"></div>
-      <h2>الإعدادات</h2>
+      <div class="sheet-head">
+        <h2>الإعدادات</h2>
+        <button type="button" class="icon-btn" id="closeSettings" aria-label="إغلاق">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>
+        </button>
+      </div>
       <label class="field">
         <span>الكلمة</span>
         <input id="wordInput" type="text" maxlength="40" />
@@ -129,11 +134,36 @@
         <span>اهتزاز عند الضغط</span>
         <input id="hapticInput" type="checkbox" class="switch" />
       </label>
+      <p class="hint start" id="hapticNote"></p>
       <label class="field row">
         <span>صوت خفيف عند الضغط</span>
         <input id="soundInput" type="checkbox" class="switch" />
       </label>
       <button class="primary" id="saveSettings">حفظ</button>
+
+      <section class="backup" aria-labelledby="backupTitle">
+        <h3 id="backupTitle">النسخة الاحتياطية</h3>
+        <p class="hint start">احفظ نسخة من كل أيامك خارج Claude، واستعدها في أي وقت أو على أي حساب.</p>
+        <div class="backup-row">
+          <button type="button" class="secondary" id="backupFile">حفظ ملف</button>
+          <button type="button" class="secondary" id="backupCopy">نسخ النص</button>
+          <button type="button" class="secondary" id="restoreOpen">استعادة…</button>
+        </div>
+        <p class="status" id="backupStatus" role="status" aria-live="polite"></p>
+        <div class="restore" id="restorePanel" hidden>
+          <label class="secondary file-pick">
+            <input type="file" id="restoreFile" class="visually-hidden" accept=".json,application/json,text/plain" />
+            <span id="restoreFileName">اختر ملف النسخة</span>
+          </label>
+          <label class="field">
+            <span>أو الصق نص النسخة هنا</span>
+            <textarea id="restoreText" rows="3" dir="ltr" spellcheck="false"></textarea>
+          </label>
+          <p class="status" id="restoreSummary" aria-live="polite"></p>
+          <button type="button" class="primary" id="restoreDo" disabled>استعادة البيانات</button>
+        </div>
+      </section>
+
       <button class="danger" id="resetAll">مسح كل البيانات</button>
       <p class="hint"><span id="storageHint">كل البيانات محفوظة في ملف SQLite على جهازك.</span> اختصار: زر المسافة يعدّ.<br />الصور من Unsplash — مجانية للاستخدام الشخصي والتجاري.</p>
     </aside>
