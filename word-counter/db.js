@@ -1,30 +1,94 @@
-// واجهة قاعدة البيانات: كل شيء يُحفظ في ملف SQLite على الخادم المحلي (server.js).
-// إن لم يكن الخادم متاحاً لحظةً ما، تُحفظ التغييرات مؤقتاً في المتصفح وتُرسل فور عودته،
-// فلا تضيع أي ضغطة.
+// واجهة قاعدة البيانات — تعمل في مكانين بنفس الكود:
+//  1. داخل Claude (Artifact): قاعدة بيانات الـ Artifact الدائمة، في مساحة خاصة بحسابك
+//     (data/users/<id>/) لا يقرؤها أحد غيرك. تبقى بعد إغلاق Claude وتتزامن بين أجهزتك.
+//  2. محلياً مع server.js: ملف SQLite في data/counter.db.
+// في الحالتين: إن تعذّر الحفظ لحظةً، تُحفظ التغييرات مؤقتاً في المتصفح وتُرسل فور عودة الاتصال.
 
 const PENDING = 'word-counter:pending'; // { days: {date: day}, settings: {...} }
+const EMPTY = () => ({ days: {}, settings: {} });
+let memPending = EMPTY(); // احتياطي إن كان localStorage ممنوعاً
 
 function readPending() {
-  try { return JSON.parse(localStorage.getItem(PENDING)) || { days: {}, settings: {} }; }
-  catch { return { days: {}, settings: {} }; }
+  try { return JSON.parse(localStorage.getItem(PENDING)) || EMPTY(); }
+  catch { return JSON.parse(JSON.stringify(memPending)); }
 }
 function writePending(p) {
-  if (!Object.keys(p.days).length && !Object.keys(p.settings).length) localStorage.removeItem(PENDING);
-  else localStorage.setItem(PENDING, JSON.stringify(p));
+  memPending = p;
+  try {
+    if (!Object.keys(p.days).length && !Object.keys(p.settings).length) localStorage.removeItem(PENDING);
+    else localStorage.setItem(PENDING, JSON.stringify(p));
+  } catch { /* يبقى في الذاكرة */ }
 }
 
-async function call(method, path, body) {
-  const res = await fetch(path, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-    keepalive: method !== 'GET',
-  });
-  if (!res.ok) throw new Error(`${res.status}`);
-  return res.json();
+const withTimeout = (promise, ms = 10000) =>
+  Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+
+// ------------------------------------------------------------ الخلفية 1: قاعدة بيانات Claude
+function artifactBackend() {
+  let ready = null;
+  const init = () =>
+    (ready ||= (async () => {
+      const [store, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+      const uid = await user?.id();
+      if (!store || !uid) throw new Error('no-db');
+      return store.collection(`data/users/${uid}`);
+    })().catch((e) => { ready = null; throw e; }));
+
+  return {
+    name: 'claude',
+    async getState() {
+      const col = await withTimeout(init());
+      const snap = await withTimeout(col.get());
+      const days = [];
+      let settings = {};
+      for (const d of snap.docs) {
+        if (d.id === 'settings') settings = { ...(d.data()?.values || {}) };
+        else if (d.id.startsWith('day-')) days.push({ ...d.data(), celebrated: [...(d.data().celebrated || [])] });
+      }
+      return { days, settings };
+    },
+    async putDay(day) {
+      const col = await withTimeout(init());
+      await withTimeout(col.doc(`day-${day.date}`).set({ ...day, savedAt: new Date().toISOString() }));
+    },
+    async putSettings(values) {
+      const col = await withTimeout(init());
+      const ref = col.doc('settings');
+      const cur = await withTimeout(ref.get());
+      await withTimeout(ref.set({ values: { ...(cur.exists ? cur.data().values : {}), ...values } }));
+    },
+    async clearAll() {
+      const col = await withTimeout(init());
+      const snap = await withTimeout(col.get());
+      for (const d of snap.docs) await withTimeout(col.doc(d.id).delete());
+    },
+  };
 }
 
-/** يرسل التغييرات المعلّقة واحدة تلو الأخرى. يُرجع true إن لم يبقَ شيء معلّق.
+// ------------------------------------------------------------ الخلفية 2: خادم SQLite المحلي
+function serverBackend() {
+  async function call(method, path, body) {
+    const res = await fetch(path, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      keepalive: method !== 'GET',
+    });
+    if (!res.ok) throw new Error(`${res.status}`);
+    return res.json();
+  }
+  return {
+    name: 'sqlite',
+    getState: () => call('GET', '/api/state'),
+    putDay: (day) => call('PUT', '/api/day', day),
+    putSettings: (s) => call('PUT', '/api/settings', s),
+    clearAll: () => call('DELETE', '/api/all'),
+  };
+}
+
+const backend = typeof window.claude?.use === 'function' ? artifactBackend() : serverBackend();
+
+/** يرسل التغييرات المعلّقة واحدة تلو الأخرى (كتابة واحدة في كل مرة).
  *  لا يُحذف عنصر من قائمة الانتظار إلا إذا لم يتغيّر أثناء إرساله. */
 let chain = Promise.resolve(true);
 function syncPending() {
@@ -32,12 +96,12 @@ function syncPending() {
     try {
       const { settings } = readPending();
       if (Object.keys(settings).length) {
-        await call('PUT', '/api/settings', settings);
+        await backend.putSettings(settings);
         const p = readPending();
         if (JSON.stringify(p.settings) === JSON.stringify(settings)) { p.settings = {}; writePending(p); }
       }
       for (const day of Object.values(readPending().days)) {
-        await call('PUT', '/api/day', day);
+        await backend.putDay(day);
         const p = readPending();
         if (JSON.stringify(p.days[day.date]) === JSON.stringify(day)) { delete p.days[day.date]; writePending(p); }
       }
@@ -50,15 +114,16 @@ function syncPending() {
 }
 
 export const db = {
+  backend: backend.name,
   online: true,
   onStatus: () => {},
 
-  /** يحمّل كل الأيام والإعدادات من SQLite (مع دمج ما لم يُرسل بعد) */
+  /** يحمّل كل الأيام والإعدادات (مع دمج ما لم يُرسل بعد) */
   async load() {
     await syncPending();
     const p = readPending();
     try {
-      const state = await call('GET', '/api/state');
+      const state = await backend.getState();
       this.setOnline(true);
       for (const day of Object.values(p.days)) {
         const i = state.days.findIndex((d) => d.date === day.date);
@@ -87,8 +152,9 @@ export const db = {
   },
 
   async clearAll() {
-    localStorage.removeItem(PENDING);
-    await call('DELETE', '/api/all');
+    writePending(EMPTY());
+    await chain;
+    await backend.clearAll();
   },
 
   async sync() {
@@ -103,7 +169,7 @@ export const db = {
 };
 
 // إعادة المحاولة تلقائياً
-setInterval(() => { if (!db.online) db.sync(); }, 5000);
+setInterval(() => { if (!db.online) db.sync(); }, 8000);
 addEventListener('online', () => db.sync());
 
 // تاريخ محلي بصيغة YYYY-MM-DD (وليس UTC حتى لا يتغير اليوم في منتصف الليل الخطأ)

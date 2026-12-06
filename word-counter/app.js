@@ -551,20 +551,47 @@ $('saveSettings').addEventListener('click', async () => {
   toast('تم الحفظ ✓');
 });
 
-$('resetAll').addEventListener('click', async () => {
-  if (!confirm('هل تريد مسح كل الأيام والإعدادات؟ لا يمكن التراجع.')) return;
+// المسح يحتاج ضغطتين (نافذة confirm ممنوعة داخل Claude)
+const DEFAULTS = { ...settings };
+let resetArmed = null;
+$('resetAll').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  if (!resetArmed) {
+    btn.textContent = 'اضغط مرة أخرى لتأكيد المسح';
+    btn.classList.add('armed');
+    resetArmed = setTimeout(() => {
+      resetArmed = null;
+      btn.textContent = 'مسح كل البيانات';
+      btn.classList.remove('armed');
+    }, 4000);
+    return;
+  }
+  clearTimeout(resetArmed);
+  resetArmed = null;
+  btn.textContent = 'مسح كل البيانات';
+  btn.classList.remove('armed');
   clearTimeout(saveTimer);
   try {
     await db.clearAll();
-    location.reload();
+    Object.assign(settings, DEFAULTS);
+    days = [];
+    today = null;
+    closeSheet();
+    await load();
+    toast('تم مسح كل البيانات');
   } catch {
-    toast('تعذّر الاتصال بالخادم — لم يُمسح شيء');
+    toast('تعذّر الاتصال بقاعدة البيانات — لم يُمسح شيء');
   }
 });
 
-db.onStatus = (ok) => toast(ok ? 'تم الحفظ في قاعدة البيانات ✓' : 'الخادم غير متاح — الحفظ مؤقت وسيُرسل لاحقاً');
+db.onStatus = (ok) =>
+  toast(ok ? 'تم الحفظ في قاعدة البيانات ✓' : 'تعذّر الحفظ الآن — محفوظ مؤقتاً وسيُرسل تلقائياً');
+if (db.backend === 'claude') {
+  $('storageHint').textContent = 'بياناتك محفوظة في حسابك على Claude، في مساحة خاصة بك وحدك — تبقى بعد الإغلاق وعلى كل أجهزتك.';
+}
 load();
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+// العمل بدون إنترنت: فقط مع الخادم المحلي (Claude لا يسمح بـ service worker)
+if (db.backend === 'sqlite' && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

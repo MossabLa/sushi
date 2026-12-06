@@ -4,7 +4,13 @@
 
 ![screenshot](screenshot.png)
 
-## التشغيل
+## داخل Claude (Artifact)
+التطبيق منشور كـ Artifact على Claude: https://claude.ai/artifact/AqkXKhujdcwtmMgRMiaRzo
+هناك تُحفظ البيانات في قاعدة بيانات الـ Artifact، في مساحة خاصة بحسابك (`data/users/<id>/`):
+مستند لكل يوم (`day-YYYY-MM-DD`) ومستند للإعدادات. تبقى بعد إغلاق Claude وتتزامن بين أجهزتك.
+`db.js` يختار تلقائياً: قاعدة Claude داخل الـ Artifact، أو SQLite مع الخادم المحلي.
+
+## التشغيل محلياً
 يتطلب Node.js الإصدار 22.5 أو أحدث (لا حاجة لتثبيت أي مكتبة):
 ```bash
 cd word-counter

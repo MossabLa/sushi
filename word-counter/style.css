@@ -281,7 +281,8 @@ body.celebrate .blob { animation-duration: 4s; opacity: 0.8; }
   transition: transform 0.3s var(--spring);
 }
 .primary { background: var(--grad); color: white; }
-.danger { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
+.danger { background: rgba(239, 68, 68, 0.15); color: #fca5a5; transition: transform 0.3s var(--spring), background 0.2s; }
+.danger.armed { background: rgba(239, 68, 68, 0.85); color: #fff; animation: bump 0.35s var(--spring); }
 .primary:active, .danger:active { transform: scale(0.97); }
 .themes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
 .theme {
