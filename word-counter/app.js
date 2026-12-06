@@ -1,0 +1,415 @@
+import { db, dateKey, addDays } from './db.js';
+import { computeGoal, successStreak, DEFAULT_START_GOAL } from './goal.js';
+
+const $ = (id) => document.getElementById(id);
+const el = {
+  date: $('date'), word: $('word'), reason: $('reason'), tap: $('tap'), count: $('count'),
+  goal: $('goal'), pct: $('pct'), laps: $('laps'), ringBar: $('ringBar'), halo: $('halo'),
+  undo: $('undo'), remain: $('remain'), streak: $('streak'), yesterday: $('yesterday'),
+  best: $('best'), bars: $('bars'), weekTotal: $('weekTotal'), toast: $('toast'),
+  sheet: $('sheet'), backdrop: $('backdrop'), wordInput: $('wordInput'), startInput: $('startInput'),
+  hapticInput: $('hapticInput'), soundInput: $('soundInput'), fx: $('fx'),
+};
+
+const RING_LEN = 2 * Math.PI * 138;
+el.ringBar.style.strokeDasharray = RING_LEN;
+el.ringBar.style.strokeDashoffset = RING_LEN;
+
+const fmt = new Intl.NumberFormat('en-US');
+const settings = { word: 'سبحان الله', startGoal: DEFAULT_START_GOAL, haptic: true, sound: false };
+let days = [];     // كل الأيام
+let today = null;  // سجل اليوم
+let saveTimer = null;
+
+// ------------------------------------------------------------ التحميل
+async function load() {
+  for (const k of Object.keys(settings)) {
+    const v = await db.getSetting(k);
+    if (v !== undefined) settings[k] = v;
+  }
+  days = await db.allDays();
+  const key = dateKey();
+  today = days.find((d) => d.date === key);
+  if (!today) {
+    const { goal, reason } = computeGoal(days, key, settings.startGoal);
+    today = { date: key, count: 0, goal, reason, celebrated: [] };
+    days.push(today);
+    await db.putDay(today);
+  }
+  today.celebrated ||= [];
+  render(true);
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, 400);
+}
+function flush() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (today) db.putDay({ ...today });
+}
+addEventListener('pagehide', flush);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flush();
+  else checkRollover();
+});
+
+// منتصف الليل: يوم جديد = هدف جديد
+async function checkRollover() {
+  if (today && today.date !== dateKey()) {
+    flush();
+    await load();
+    toast('يوم جديد، هدف جديد ☀️');
+  }
+}
+setInterval(checkRollover, 30_000);
+
+// ------------------------------------------------------------ العرض
+function render(initial = false) {
+  el.word.textContent = settings.word;
+  document.title = `${settings.word} · ${fmt.format(today.count)}`;
+  el.date.textContent = new Date().toLocaleDateString('ar', { weekday: 'long', day: 'numeric', month: 'long' });
+  el.reason.textContent = today.reason || '';
+  renderCounter(initial);
+  renderStats();
+}
+
+function renderCounter(initial = false) {
+  const { count, goal } = today;
+  el.count.textContent = fmt.format(count);
+  el.goal.textContent = fmt.format(goal);
+  const ratio = goal ? count / goal : 0;
+  el.pct.textContent = `${Math.round(ratio * 100)}%`;
+  const laps = Math.floor(ratio);
+  const frac = ratio >= 1 && ratio % 1 === 0 ? 1 : ratio % 1;
+  el.ringBar.style.strokeDashoffset = RING_LEN * (1 - frac);
+  el.laps.textContent = laps >= 1 ? `×${laps} ✦` : '';
+  el.laps.classList.toggle('show', laps >= 1);
+  document.querySelector('.counter-wrap').classList.toggle('done', ratio >= 1);
+  const left = goal - count;
+  el.remain.textContent = left > 0 ? `باقي ${fmt.format(left)}` : `تجاوزت الهدف بـ ${fmt.format(-left)} 🎉`;
+  el.undo.disabled = count === 0;
+  if (initial) {
+    // حركة امتلاء الحلقة عند فتح التطبيق
+    el.ringBar.style.transition = 'none';
+    el.ringBar.style.strokeDashoffset = RING_LEN;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el.ringBar.style.transition = 'stroke-dashoffset 1.6s cubic-bezier(.22,1,.36,1)';
+      el.ringBar.style.strokeDashoffset = RING_LEN * (1 - frac);
+      setTimeout(() => (el.ringBar.style.transition = ''), 1700);
+    }));
+    countUp(el.count, count);
+  }
+}
+
+function countUp(node, target) {
+  const start = performance.now();
+  const dur = 1200;
+  const step = (t) => {
+    const p = Math.min(1, (t - start) / dur);
+    node.textContent = fmt.format(Math.round(target * (1 - Math.pow(1 - p, 4))));
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function renderStats() {
+  const byDate = new Map(days.map((d) => [d.date, d]));
+  const yKey = addDays(today.date, -1);
+  const y = byDate.get(yKey);
+  // السلسلة: الأيام الناجحة حتى أمس + اليوم إن تحقق هدفه
+  let streak = successStreak(byDate, yKey);
+  if (today.count >= today.goal) streak++;
+  el.streak.textContent = streak;
+  el.yesterday.textContent = fmt.format(y?.count || 0);
+  el.best.textContent = fmt.format(Math.max(0, ...days.map((d) => d.count)));
+
+  const labels = ['أحد', 'إثن', 'ثلا', 'أرب', 'خمي', 'جمع', 'سبت'];
+  const week = [];
+  for (let i = 6; i >= 0; i--) {
+    const k = addDays(today.date, -i);
+    week.push({ key: k, ...(byDate.get(k) || { count: 0, goal: 0 }) });
+  }
+  const max = Math.max(1, ...week.map((d) => Math.max(d.count, d.goal || 0)));
+  el.weekTotal.textContent = `المجموع ${fmt.format(week.reduce((s, d) => s + d.count, 0))}`;
+  el.bars.innerHTML = week
+    .map((d, i) => {
+      const [yy, mm, dd] = d.key.split('-').map(Number);
+      const label = i === 6 ? 'اليوم' : labels[new Date(yy, mm - 1, dd).getDay()];
+      const h = (d.count / max) * 100;
+      const g = d.goal ? (d.goal / max) * 100 : null;
+      const cls = ['bar', i === 6 ? 'today' : '', d.goal && d.count >= d.goal ? 'hit' : ''].join(' ');
+      return `<div class="${cls}" title="${fmt.format(d.count)} / ${fmt.format(d.goal || 0)}">
+        <div class="col">
+          <div class="fill" style="height:${h}%;animation-delay:${0.5 + i * 0.06}s"></div>
+          ${g ? `<div class="mark" style="bottom:${g}%"></div>` : ''}
+        </div>
+        <span class="d">${label}</span></div>`;
+    })
+    .join('');
+}
+
+let statsTimer;
+function renderStatsSoon() {
+  clearTimeout(statsTimer);
+  statsTimer = setTimeout(renderStats, 600);
+}
+
+// ------------------------------------------------------------ العدّ
+function increment(x, y) {
+  if (today.date !== dateKey()) return checkRollover();
+  const before = today.count;
+  today.count++;
+  el.count.classList.remove('bump');
+  void el.count.offsetWidth;
+  el.count.classList.add('bump');
+  el.halo.classList.remove('pulse');
+  void el.halo.offsetWidth;
+  el.halo.classList.add('pulse');
+  renderCounter();
+  renderStatsSoon();
+  document.title = `${settings.word} · ${fmt.format(today.count)}`;
+  scheduleSave();
+  feedback();
+  ripple(x, y);
+  floatPlus(x, y);
+  fx.sparkle(x, y, 6);
+  milestones(before, today.count);
+}
+
+function undo() {
+  if (today.count <= 0) return;
+  today.count--;
+  renderCounter();
+  renderStatsSoon();
+  scheduleSave();
+  if (settings.haptic) navigator.vibrate?.(20);
+}
+
+function feedback() {
+  if (settings.haptic) navigator.vibrate?.(8);
+  if (settings.sound) tick();
+}
+
+let audio;
+function tick() {
+  audio ||= new (window.AudioContext || window.webkitAudioContext)();
+  const o = audio.createOscillator();
+  const g = audio.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(880 + Math.random() * 120, audio.currentTime);
+  o.frequency.exponentialRampToValueAtTime(440, audio.currentTime + 0.08);
+  g.gain.setValueAtTime(0.08, audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.12);
+  o.connect(g).connect(audio.destination);
+  o.start();
+  o.stop(audio.currentTime + 0.13);
+}
+
+// ------------------------------------------------------------ التحفيز
+function milestones(before, now) {
+  const goal = today.goal;
+  const hit = (id, cond, msg, big = false) => {
+    if (cond && !today.celebrated.includes(id)) {
+      today.celebrated.push(id);
+      toast(msg);
+      if (big) celebrate();
+      else fx.burst(innerWidth / 2, innerHeight * 0.45, 40);
+    }
+  };
+  const yesterday = days.find((d) => d.date === addDays(today.date, -1));
+  const best = Math.max(0, ...days.filter((d) => d !== today).map((d) => d.count));
+
+  hit('first', now === 1, `بسم الله، لننطلق! الهدف ${fmt.format(goal)} 🌱`);
+  hit('25', now >= goal * 0.25 && before < goal * 0.25, 'ربع الطريق! استمر ✨');
+  hit('50', now >= goal * 0.5 && before < goal * 0.5, 'نصف الهدف! أنت رائع 💙');
+  hit('75', now >= goal * 0.75 && before < goal * 0.75, 'ثلاثة أرباع! النهاية قريبة 💜');
+  hit('100', now >= goal, 'حققت هدف اليوم! 🎉 غداً هدف أعلى', true);
+  hit('150', now >= goal * 1.5, 'تجاوزت الهدف بـ 50%! أسطورة 🌟', true);
+  hit('200', now >= goal * 2, 'ضعف الهدف! لا شيء يوقفك 🚀', true);
+  if (yesterday?.count) hit('yday', now > yesterday.count, `تجاوزت عدد أمس (${fmt.format(yesterday.count)}) 💪`);
+  if (best > 0) hit('record', now > best, 'رقم قياسي جديد! 🏆', true);
+}
+
+let toastTimer;
+function toast(msg) {
+  el.toast.textContent = msg;
+  el.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2600);
+}
+
+function celebrate() {
+  fx.confetti();
+  document.body.classList.add('celebrate');
+  setTimeout(() => document.body.classList.remove('celebrate'), 3500);
+  if (settings.haptic) navigator.vibrate?.([30, 50, 30, 50, 80]);
+}
+
+// ------------------------------------------------------------ مؤثرات الضغط
+function ripple(x, y) {
+  const r = el.tap.getBoundingClientRect();
+  const s = document.createElement('span');
+  const size = r.width * 1.6;
+  s.className = 'ripple';
+  s.style.width = s.style.height = `${size}px`;
+  s.style.left = `${x - r.left}px`;
+  s.style.top = `${y - r.top}px`;
+  el.tap.appendChild(s);
+  s.addEventListener('animationend', () => s.remove());
+}
+
+function floatPlus(x, y) {
+  const s = document.createElement('span');
+  s.className = 'plus';
+  s.textContent = '+1';
+  s.style.left = `${x}px`;
+  s.style.top = `${y}px`;
+  s.style.setProperty('--dx', `${(Math.random() - 0.5) * 80}px`);
+  document.body.appendChild(s);
+  s.addEventListener('animationend', () => s.remove());
+}
+
+// محرّك جزيئات بسيط على canvas
+const fx = (() => {
+  const c = el.fx;
+  const ctx = c.getContext('2d');
+  const colors = ['#34d399', '#3b82f6', '#a855f7', '#22d3ee', '#c084fc', '#6ee7b7', '#ffffff'];
+  let parts = [];
+  let running = false;
+  const resize = () => {
+    const dpr = devicePixelRatio || 1;
+    c.width = innerWidth * dpr;
+    c.height = innerHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  addEventListener('resize', resize);
+  resize();
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const color = () => colors[(Math.random() * colors.length) | 0];
+
+  function loop() {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    parts = parts.filter((p) => p.life > 0);
+    for (const p of parts) {
+      p.vx *= p.drag; p.vy = p.vy * p.drag + p.g;
+      p.x += p.vx; p.y += p.vy; p.rot += p.vr; p.life -= 1;
+      ctx.globalAlpha = Math.min(1, p.life / 30);
+      ctx.fillStyle = p.c;
+      if (p.kind === 'rect') {
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+        ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore();
+      } else {
+        ctx.shadowBlur = 12; ctx.shadowColor = p.c;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+    }
+    ctx.globalAlpha = 1;
+    if (parts.length) requestAnimationFrame(loop);
+    else running = false;
+  }
+  const start = () => { if (!running) { running = true; requestAnimationFrame(loop); } };
+
+  return {
+    sparkle(x, y, n) {
+      for (let i = 0; i < n; i++) {
+        const a = rnd(0, Math.PI * 2), v = rnd(1.5, 4);
+        parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0.02, drag: 0.94, s: rnd(1.5, 3.2), c: color(), life: rnd(30, 50), rot: 0, vr: 0, kind: 'dot' });
+      }
+      start();
+    },
+    burst(x, y, n) {
+      for (let i = 0; i < n; i++) {
+        const a = rnd(0, Math.PI * 2), v = rnd(3, 9);
+        parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0.08, drag: 0.96, s: rnd(2, 4), c: color(), life: rnd(50, 80), rot: 0, vr: 0, kind: 'dot' });
+      }
+      start();
+    },
+    confetti() {
+      for (let i = 0; i < 180; i++) {
+        const fromLeft = i % 2 === 0;
+        parts.push({
+          x: fromLeft ? -10 : innerWidth + 10, y: innerHeight * rnd(0.55, 0.85),
+          vx: (fromLeft ? 1 : -1) * rnd(6, 15), vy: rnd(-16, -8), g: 0.28, drag: 0.985,
+          s: rnd(7, 12), c: color(), life: rnd(110, 170), rot: rnd(0, 6), vr: rnd(-0.3, 0.3), kind: 'rect',
+        });
+      }
+      this.burst(innerWidth / 2, innerHeight * 0.45, 60);
+    },
+  };
+})();
+
+// ------------------------------------------------------------ الأحداث
+el.tap.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  el.tap.classList.add('pressed');
+  increment(e.clientX, e.clientY);
+});
+const release = () => el.tap.classList.remove('pressed');
+el.tap.addEventListener('pointerup', release);
+el.tap.addEventListener('pointerleave', release);
+el.tap.addEventListener('pointercancel', release);
+el.tap.addEventListener('contextmenu', (e) => e.preventDefault());
+
+addEventListener('keydown', (e) => {
+  if (el.sheet.classList.contains('open')) return;
+  if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
+    e.preventDefault();
+    const r = el.tap.getBoundingClientRect();
+    el.tap.classList.add('pressed');
+    increment(r.left + r.width / 2, r.top + r.height / 2);
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z') undo();
+});
+addEventListener('keyup', release);
+el.undo.addEventListener('click', undo);
+
+// الإعدادات
+function openSheet() {
+  el.wordInput.value = settings.word;
+  el.startInput.value = settings.startGoal;
+  el.hapticInput.checked = settings.haptic;
+  el.soundInput.checked = settings.sound;
+  el.sheet.classList.add('open');
+  el.backdrop.classList.add('open');
+  el.sheet.setAttribute('aria-hidden', 'false');
+}
+function closeSheet() {
+  el.sheet.classList.remove('open');
+  el.backdrop.classList.remove('open');
+  el.sheet.setAttribute('aria-hidden', 'true');
+}
+$('openSettings').addEventListener('click', openSheet);
+el.backdrop.addEventListener('click', closeSheet);
+addEventListener('keydown', (e) => e.key === 'Escape' && closeSheet());
+
+$('saveSettings').addEventListener('click', async () => {
+  settings.word = el.wordInput.value.trim() || settings.word;
+  settings.startGoal = Math.max(10, parseInt(el.startInput.value, 10) || DEFAULT_START_GOAL);
+  settings.haptic = el.hapticInput.checked;
+  settings.sound = el.soundInput.checked;
+  for (const [k, v] of Object.entries(settings)) await db.setSetting(k, v);
+  // في أول يوم (بلا تاريخ سابق) يُطبَّق هدف البداية الجديد فوراً
+  if (!days.some((d) => d.date < today.date && d.count > 0)) {
+    today.goal = computeGoal(days, today.date, settings.startGoal).goal;
+    flush();
+  }
+  closeSheet();
+  render();
+  toast('تم الحفظ ✓');
+});
+
+$('resetAll').addEventListener('click', async () => {
+  if (!confirm('هل تريد مسح كل الأيام والإعدادات؟ لا يمكن التراجع.')) return;
+  clearTimeout(saveTimer);
+  await db.clearAll();
+  location.reload();
+});
+
+load();
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
