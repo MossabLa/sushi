@@ -36,20 +36,31 @@ function artifactBackend() {
 
   return {
     name: 'claude',
+    // مستند واحد لكل سنة (year-2026) يضم أيامها كلها: 10 سنوات = 10 مستندات فقط،
+    // فتُقرأ كل البيانات بطلب واحد صغير مهما طال الاستخدام.
+    // أقصى حجم لسنة كاملة ≈ 106 KB من حدّ 256 KB للمستند.
     async getState() {
       const col = await withTimeout(init());
       const snap = await withTimeout(col.get());
-      const days = [];
+      const byDate = {};
       let settings = {};
       for (const d of snap.docs) {
-        if (d.id === 'settings') settings = { ...(d.data()?.values || {}) };
-        else if (d.id.startsWith('day-')) days.push({ ...d.data(), celebrated: [...(d.data().celebrated || [])] });
+        const v = d.data() || {};
+        if (d.id === 'settings') settings = { ...(v.values || {}) };
+        else if (d.id.startsWith('year-')) for (const day of Object.values(v.days || {})) byDate[day.date] = day;
+        else if (d.id.startsWith('day-')) byDate[v.date] ||= v; // صيغة قديمة، إن وُجدت
       }
+      const days = Object.values(byDate).map((d) => ({ ...d, celebrated: [...(d.celebrated || [])] }));
       return { days, settings };
     },
     async putDay(day) {
       const col = await withTimeout(init());
-      await withTimeout(col.doc(`day-${day.date}`).set({ ...day, savedAt: new Date().toISOString() }));
+      const ref = col.doc(`year-${day.date.slice(0, 4)}`);
+      const entry = { [day.date]: { ...day, celebrated: [...(day.celebrated || [])], savedAt: new Date().toISOString() } };
+      const cur = await withTimeout(ref.get());
+      // update يدمج الكائنات المتداخلة: يغيّر هذا اليوم فقط ويترك بقية أيام السنة
+      if (cur.exists) await withTimeout(ref.update({ days: entry }));
+      else await withTimeout(ref.set({ days: entry }));
     },
     async putSettings(values) {
       const col = await withTimeout(init());
