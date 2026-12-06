@@ -41,7 +41,7 @@ const q = {
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.webmanifest': 'application/manifest+json',
 };
 const STATIC = new Set(['index.html', 'style.css', 'app.js', 'db.js', 'goal.js', 'sw.js', 'icon.svg', 'manifest.webmanifest']);
@@ -95,7 +95,7 @@ createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
     if (path.startsWith('/api/')) return await api(req, res, path);
     const file = normalize(path === '/' ? 'index.html' : path.slice(1));
-    if (!STATIC.has(file)) return send(res, 404, 'Not found', 'text/plain');
+    if (!STATIC.has(file) && !/^images\/[a-z-]+\.jpg$/.test(file)) return send(res, 404, 'Not found', 'text/plain');
     send(res, 200, await readFile(join(ROOT, file)), MIME[extname(file)]);
   } catch (e) {
     send(res, 500, { error: e.message });

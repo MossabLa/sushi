@@ -13,6 +13,8 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
+    <!-- صورة الخلفية (Unsplash) + كرات ملونة ضبابية فوقها -->
+    <div class="photo" id="photo" aria-hidden="true"></div>
     <!-- خلفية متحركة: كرات ملونة ضبابية -->
     <div class="aurora" aria-hidden="true">
       <span class="blob b1"></span><span class="blob b2"></span>
@@ -86,6 +88,16 @@
         <span>هدف البداية (لأول يوم)</span>
         <input id="startInput" type="number" min="10" step="10" inputmode="numeric" />
       </label>
+      <div class="field">
+        <span>الخلفية</span>
+        <div class="themes" id="themes" role="radiogroup" aria-label="الخلفية">
+          <button type="button" role="radio" data-theme="none" class="theme t-none"><span>ألوان</span></button>
+          <button type="button" role="radio" data-theme="aurora" class="theme" style="background-image:url(images/aurora-thumb.jpg)"><span>شفق</span></button>
+          <button type="button" role="radio" data-theme="stars" class="theme" style="background-image:url(images/stars-thumb.jpg)"><span>نجوم</span></button>
+          <button type="button" role="radio" data-theme="lake" class="theme" style="background-image:url(images/lake-thumb.jpg)"><span>بحيرة</span></button>
+          <button type="button" role="radio" data-theme="mountain" class="theme" style="background-image:url(images/mountain-thumb.jpg)"><span>جبل</span></button>
+        </div>
+      </div>
       <label class="field row">
         <span>اهتزاز عند الضغط</span>
         <input id="hapticInput" type="checkbox" class="switch" />
@@ -96,7 +108,7 @@
       </label>
       <button class="primary" id="saveSettings">حفظ</button>
       <button class="danger" id="resetAll">مسح كل البيانات</button>
-      <p class="hint">كل البيانات محفوظة على جهازك فقط. اختصار: زر المسافة يعدّ.</p>
+      <p class="hint">كل البيانات محفوظة على جهازك فقط. اختصار: زر المسافة يعدّ.<br />الصور من Unsplash — مجانية للاستخدام الشخصي والتجاري.</p>
     </aside>
 
     <script type="module" src="app.js"></script>

@@ -16,7 +16,8 @@ el.ringBar.style.strokeDasharray = RING_LEN;
 el.ringBar.style.strokeDashoffset = RING_LEN;
 
 const fmt = new Intl.NumberFormat('en-US');
-const settings = { word: 'سبحان الله', startGoal: DEFAULT_START_GOAL, haptic: true, sound: false };
+const settings = { word: 'سبحان الله', startGoal: DEFAULT_START_GOAL, haptic: true, sound: false, theme: 'aurora' };
+const THEMES = ['none', 'aurora', 'stars', 'lake', 'mountain'];
 let days = [];     // كل الأيام
 let today = null;  // سجل اليوم
 let saveTimer = null;
@@ -66,7 +67,29 @@ async function checkRollover() {
 setInterval(checkRollover, 30_000);
 
 // ------------------------------------------------------------ العرض
+// صورة الخلفية: تُحمَّل أولاً ثم تظهر تدريجياً
+let shownTheme = null;
+function applyTheme(theme) {
+  if (!THEMES.includes(theme)) theme = 'aurora';
+  if (theme === shownTheme) return;
+  shownTheme = theme;
+  const photo = $('photo');
+  document.querySelectorAll('.theme').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.theme === theme)));
+  photo.classList.remove('show');
+  document.body.classList.toggle('has-photo', theme !== 'none');
+  if (theme === 'none') return;
+  const src = `images/${theme}.jpg`;
+  const img = new Image();
+  img.onload = () => {
+    if (shownTheme !== theme) return;
+    photo.style.backgroundImage = `url(${src})`;
+    photo.classList.add('show');
+  };
+  img.src = src;
+}
+
 function render(initial = false) {
+  applyTheme(settings.theme);
   el.word.textContent = settings.word;
   document.title = `${settings.word} · ${fmt.format(today.count)}`;
   el.date.textContent = new Date().toLocaleDateString('ar', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -372,11 +395,21 @@ function openSheet() {
   el.startInput.value = settings.startGoal;
   el.hapticInput.checked = settings.haptic;
   el.soundInput.checked = settings.sound;
+  pickedTheme = settings.theme;
   el.sheet.classList.add('open');
   el.backdrop.classList.add('open');
   el.sheet.setAttribute('aria-hidden', 'false');
 }
+let pickedTheme = settings.theme;
+// معاينة فورية عند اختيار خلفية
+$('themes').addEventListener('click', (e) => {
+  const b = e.target.closest('.theme');
+  if (!b) return;
+  pickedTheme = b.dataset.theme;
+  applyTheme(pickedTheme);
+});
 function closeSheet() {
+  applyTheme(settings.theme); // إلغاء المعاينة إن لم تُحفظ
   el.sheet.classList.remove('open');
   el.backdrop.classList.remove('open');
   el.sheet.setAttribute('aria-hidden', 'true');
@@ -390,6 +423,7 @@ $('saveSettings').addEventListener('click', async () => {
   settings.startGoal = Math.max(10, parseInt(el.startInput.value, 10) || DEFAULT_START_GOAL);
   settings.haptic = el.hapticInput.checked;
   settings.sound = el.soundInput.checked;
+  settings.theme = pickedTheme;
   db.saveSettings({ ...settings });
   // في أول يوم (بلا تاريخ سابق) يُطبَّق هدف البداية الجديد فوراً
   if (!days.some((d) => d.date < today.date && d.count > 0)) {
